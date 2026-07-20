@@ -1,0 +1,248 @@
+IAPWS IF-97 STEAM PROPERTIES LIBRARY — TECHNICAL OVERVIEW
+============================================================
+
+INTRODUCTION
+
+This document summarizes a Fortran library implementing the IAPWS
+Industrial Formulation 1997 (IF-97) for the thermodynamic properties of
+water and steam, along with the associated IAPWS transport-property
+releases. The library gives any Fortran, C, or .NET consumer a single,
+dependency-free properties engine, eliminating duplicated correlation code
+across the analysis toolchain. It is now delivered as an Intel Fortran
+(ifx) dynamic-link library, IAPWSDLLLibrary.dll, callable from C# via
+P/Invoke as well as natively from Fortran, and validated against NIST
+reference data via both a Fortran console driver (TestIAWPSLibrary) and a
+WinForms C# equivalent (IAPWSSteamTableLookup).
+
+WHAT THE LIBRARY IS AND WHAT IT DOES
+
+The library is a set of ten Fortran modules compiled into a single DLL,
+built strictly in dependency order (iapws_common -> iapws_r283 ->
+iapws_r797 -> iapws_g704 -> iapws_r1124 -> iapws_visc -> iapws_thcond ->
+iapws_api -> steam_saturation_mix -> iapws_capi). All modules USE
+iapws_common for kind parameters (dp, real64) and IEEE NaN handling;
+iapws_api is the single public interface Fortran callers should USE, and
+iapws_capi is the bind(C) wrapper layer that exposes that same surface to
+non-Fortran callers.
+
+Implemented coverage:
+  - IF-97 Region 1 (compressed/subcooled liquid, 0-350 C, up to 100 MPa)
+  - IF-97 Region 2 (steam/superheated vapour, 0-800 C, low pressure)
+  - IF-97 Region 4 (saturation curve: psat(T), Tsat(p), direct/non-
+    iterative per the IF-97 backward equations)
+  - R12-08 dynamic viscosity, R15-11 thermal conductivity
+  - R1-76 (rev. 2014) surface tension
+  - G7-04 gas solubility (Henry's constant, vapour-liquid distribution
+    constant kd) and R11-24 ionization constant of water — both re-
+    exported for completeness but not consumed by the piping solver
+  - A general-purpose (p,T) dispatcher (wp/wr/wph) that auto-classifies
+    region/phase and an elemental function set (r1_*, r2_*) for direct
+    per-region evaluation
+  - A steam_saturation_mix helper layer for quality-weighted two-phase
+    properties (v, h, u, s are linear in x; cp, cv, w, mu, and thermal
+    conductivity are not, and are returned as f/g pairs instead)
+  - A bind(C) wrapper layer (iapws_capi) now exposing the library's ENTIRE
+    public surface — psat/Tsat/wp/wr/wph, every r1_*/r2_* property, all
+    transport properties, all of steam_saturation_mix, G7-04, and R1124 —
+    55 exported C symbols, actively consumed by the C# tools today
+
+Regions 3 (near-critical) and 5 (>800 C) are not implemented; calls
+falling in those regions, or otherwise outside the ranges above, return
+IEEE quiet NaN rather than aborting, so callers can test with
+ieee_is_nan() (Fortran) or double.IsNaN() (C#) instead of hitting a hard
+failure.
+
+Note the saturation-boundary caveat inherent to the region classifier: at
+p == psat(T) exactly, find_region() resolves to Region 2 regardless of
+which phase was intended, so wp/wr/wph cannot recover saturated-liquid
+properties on the boundary. Callers needing saturation or two-phase state
+points should call r1_*/r2_* directly (as steam_saturation_mix does),
+not the auto-dispatcher.
+
+INPUT VALUES REQUIRED
+
+All inputs are SI, double precision (dp = real64 Fortran-side, double
+C#-side):
+  - Pressure p, MPa (absolute) — Region 1/2 evaluation, wp/wr/wph
+  - Temperature T, K — Region 1/2 evaluation, wp/wr/wph
+  - Saturation temperature Ts, K — input to psat(Ts, ps)
+  - Saturation pressure ps, MPa — input to Tsat(ps, Ts)
+  - Property selector string ('v','u','s','h','cp','cv','w') — for wp()
+  - Quality x (nominally 0-1, unclamped) — for mix_x()/quality_from_h()
+  - Enthalpy h plus saturated bounds hf, hg, kJ/kg — for quality_from_h()
+  - Gas name string, heavywater flag (0=H2O, 1=D2O) — for kd(), gases()
+  - Density rho, g/cm3, and T, K — for Kw() (ionization constant)
+
+psat/Tsat/wp/wr/wph accept rank-1 array arguments (or an explicit N via the
+C API) so a caller can evaluate many state points in one call; the scalar
+property functions are elemental in Fortran and have both scalar and
+"_arr" batch bind(C) wrappers. No unit conversion is performed on input —
+callers must supply MPa/K, not psi/degF; conversion is strictly a
+display-boundary concern handled by the calling program (see
+steam_table_lookup.f90 or UnitConversions.cs for the reference pattern in
+each language).
+
+OUTPUT VALUES PRODUCED
+
+  - Specific volume v, m3/kg; enthalpy h and internal energy u, kJ/kg
+  - Entropy s, isobaric/isochoric heat capacity cp/cv, kJ/(kg.K)
+  - Speed of sound w, m/s
+  - Dynamic viscosity mu_liq/mu_vap, microPa.s
+  - Thermal conductivity thcond_liq/thcond_vap, mW/(m.K)
+  - Surface tension sigma_H2O, N/m
+  - Region classification (wr, integer 1-5 or -1) and phase classification
+    (wph: 'l','v','c','s','n')
+  - Gas solubility: kd (dimensionless distribution constant), gas count
+    and name lists (gases/gases2 — the C API returns the name list as one
+    comma-delimited, caller-buffered string, not an array of C strings)
+  - Ionization constant Kw (dimensionless, via pKw)
+  - All out-of-range or unimplemented-region results: IEEE quiet NaN
+
+VALIDATION OF RESULTS
+
+The library was checked against NIST Chemistry WebBook (IAPWS-95 basis) at
+ten saturation states across the 15-350 psig design envelope, re-run at
+each point's NIST-matched pressure for a true apples-to-apples comparison.
+Two coding errors were identified and corrected in this process:
+
+  1. Region 2 specific volume: coefficient n(1,0) in the Region 2
+     residual table (r2_IJn_gr, iapws_r797.f90) had an exponent off by
+     10x (-1.7731742473213d-2 instead of the released -1.7731742473213d-3),
+     causing v_g error growing to -4.6% at 350 psig. After correction, v_g
+     agrees with NIST to within 0.01% at every point checked.
+
+  2. Liquid viscosity and thermal conductivity: both iapws_visc.f90
+     (R12-08) and iapws_thcond.f90 (R15-11) used rho* = 317.763 kg/m3
+     instead of the 322.0 kg/m3 specified by both release documents
+     (identical to rhoc_H2O). This produced a ~3% high bias in liquid
+     viscosity and 1.5-2.3% high bias in thermal conductivity. After
+     correction, both match the release documents' own verification
+     points to 9 significant figures.
+
+The comparison was later extended to every property the DLL exposes
+(entropy, Cp, Cv, speed of sound, internal energy, surface tension, and
+vapour-side viscosity/conductivity, none published before) via an
+automated C# regression harness, IAPWSValidation, which reruns the same
+10-state NIST sweep against the compiled DLL. All 200 checks (20
+properties x 10 pressures) pass within 0.5%; enthalpy, internal energy,
+and entropy carry a small (~0.05%), pressure-independent offset from a
+reference-state datum difference between NIST and IAPWS-IF97, not a
+formulation error. Full results: TestIAWPSLibrary/iapws_validation_report.pdf
+(original sweep) and IAPWSDLLLibrary_validation_report.html (extended).
+
+COMPARISON OF ORIGINAL STATIC LIBRARY VERSUS DYNAMIC LINK LIBRARY CODE
+
+  - Packaging: IAWPSStaticLibrary.lib (linked into one Fortran consumer at
+    build time) -> IAPWSDLLLibrary.dll (loaded at runtime by any process,
+    Fortran or not).
+  - C API surface: iapws_capi previously wrapped a small, explicitly
+    unused subset (psat, Tsat, wp, wr, wph, G7-04, Kw). It now wraps the
+    library's entire public API — every r1_*/r2_* property, both
+    transport modules, and steam_saturation_mix — and is the primary way
+    the C# tools consume the library today.
+  - Reentrancy: the original gases()/gases2() (and their C wrappers)
+    cached results in module-level arrays and pointers, safe only for a
+    single-threaded caller. Both now allocate directly into the caller's
+    own argument (Fortran) or a caller-supplied buffer (C), with no
+    persistent module state, so concurrent calls are safe.
+  - C API shape: array sizes changed from C's size_t to a plain 32-bit
+    integer, since size_t marshals as an awkward nuint/UIntPtr in C#;
+    every elemental property gained both a scalar and an N-point batch
+    bind(C) wrapper, not just the array-only originals.
+  - Build/runtime footprint: the DLL statically links the Intel Fortran
+    runtime (Release build depends on only two Windows system DLLs), so
+    it can sit next to a .NET application with no Intel redistributable
+    install required — a concern the static library never had, since it
+    was never an independent runtime artifact.
+  - Consumers: previously one Fortran console tool
+    (steam_table_lookup.f90). Now three: that same tool (unchanged, still
+    a useful check of the core math independent of the C API), a WinForms
+    C# tool (IAPWSSteamTableLookup) offering the identical lookup through
+    the DLL, and the automated regression harness (IAPWSValidation).
+
+SUMMARY OF TODAY'S SESSION
+
+Today's session converted the validated static library into the DLL
+described above: iapws_capi.f90 was rewritten to drop all module-level
+state from the gas-solubility wrappers (replacing the non-reentrant
+char**-returning gases() with a caller-buffered, reentrant gases2()), to
+switch every array-size argument from c_size_t to c_int, and to add
+DLLEXPORT directives plus roughly 40 new scalar/batch wrappers covering
+every property that previously had no C entry point. A new
+IAPWSDLLLibrary Visual Studio project was created targeting x64/ifx only
+with the Fortran runtime statically linked; both Debug and Release builds
+were confirmed to compile cleanly and (Release) to depend on no Intel
+redistributable DLLs. A new C# WinForms application
+(IAPWSSteamTableLookup) and an automated NIST-comparison regression
+harness (IAPWSValidation) were built on the resulting DLL, the latter
+extending the original 10-state validation sweep to every exposed
+property and confirming all 200 checks pass within 0.5% of NIST reference
+data. Finally, comments across all ten Fortran modules,
+steam_table_lookup.f90, and every C# file were reviewed and corrected
+where stale or inaccurate (including two copy-paste errors found in
+iapws_g704.f90 and iapws_api.f90) for future readability.
+
+EXCEL/VBA SPREADSHEET: A FOURTH DLL CONSUMER
+
+A fourth lookup tool, Excel spreadsheet/IAPWS_Steam_Table_Lookup.xlsm, was
+added to demonstrate that the DLL's C API is usable directly from any
+technology capable of native calls, not just Fortran, C#, or .NET. One
+worksheet, one "Calculate" button, and a VBA module of Declare PtrSafe
+statements -- VBA's equivalent of P/Invoke -- call IAPWSDLLLibrary.dll
+directly, with no compiler, no .NET runtime, and no Visual Studio required
+on the machine that runs it. This works because Windows x64 has effectively
+one calling convention at the ABI level (unlike 32-bit, where cdecl and
+stdcall genuinely differ in stack cleanup), so VBA's Declare statements can
+call the same Cdecl-attributed exports the C# tool uses without any
+translation layer.
+
+The spreadsheet duplicates IAPWSSteamTableLookup's functionality exactly:
+the same three input modes (Pressure, Temperature, Mixture), the same
+saturated liquid/vapor property grid, latent heat, surface tension, and the
+quality_from_h(mix_x(...)) round-trip self-check, all in the same US
+customary display units. The two-phase mixture section (worksheet rows
+29-36) hides and shows automatically based on the selected mode -- both
+immediately when the mode dropdown changes and on file reopen -- mirroring
+the WinForm's panel visibility toggle rather than leaving stale or
+inapplicable rows visible. A status cell reports outcomes in color: green
+for a successful calculation, amber for a warning (quality x outside
+[0,1], which still computes but is not a physical two-phase state), red
+for an error (out-of-range pressure/temperature, or invalid input), so
+"blank" unambiguously means "hasn't been run yet" rather than overlapping
+with a valid empty result.
+
+Building this surfaced two genuine VBA-specific defects, distinct from the
+two IAPWS coefficient bugs described above but worth recording for the same
+reason: they were invisible until exercised. First, VBA's IsNumeric()
+returns True for an Empty variant (a truly blank cell), not just for actual
+numeric text, so a blank quality-x input silently defaulted to zero instead
+of raising a validation error -- fixed by checking IsEmpty() first. Second,
+classic VBA is not reliably IEEE-754 compliant for direct comparisons on a
+Double holding a NaN payload: the natural d <> d portability check (NaN
+never equals itself) raised "Run-time error 6: Overflow" instead of
+evaluating True, which would have crashed the macro the first time a user
+entered an out-of-range pressure. The fix inspects the raw 8 bytes of the
+Double via LSet type-punning to test the IEEE-754 exponent/mantissa bit
+pattern directly, avoiding the floating-point comparison path entirely.
+Both fixes are documented inline in the VBA source and in the
+spreadsheet's own README.
+
+Together with the Fortran console tool and the C# WinForms/regression-
+harness pair, the spreadsheet is the fourth independent path exercising the
+same compiled DLL, and the first that requires no build step at all: open
+IAPWS_Steam_Table_Lookup.xlsm, enable macros, and it works, provided
+IAPWSDLLLibrary.dll (x64 only -- 32-bit Excel cannot load it) stays in the
+same folder as the workbook.
+
+CONCLUSION
+
+The library provides a complete, NIST-validated IF-97 Region 1/2/4
+implementation plus the associated IAPWS transport and auxiliary-property
+releases, now packaged as a dynamic-link library with a full C API
+actively consumed by both Fortran and .NET clients. Two real defects were
+found and corrected during the original validation; an extended pass
+confirmed every other property against NIST within measurement-grade
+tolerance; and the DLL conversion itself was verified end-to-end —
+reentrancy, exported symbols, static linking, and numerical agreement
+with the Fortran-native path. The principal known gap remains the absence
+of IF-97 Regions 3 and 5, out of scope.

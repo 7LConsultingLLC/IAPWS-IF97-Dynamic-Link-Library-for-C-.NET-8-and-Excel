@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VisualStudioProject ProjectType="typeDynamicLibrary" ProjectCreator="Intel Fortran" Keyword="Dynamic Library - Fortran" Version="11.0" ProjectIdGuid="{321E2BE2-C528-40B7-9904-6063864DE63A}">
+	<Platforms>
+		<Platform Name="x64"/>
+	</Platforms>
+	<Configurations>
+		<Configuration Name="Debug|x64" UseCompiler="ifxCompiler" ConfigurationType="typeDynamicLibrary">
+			<Tool Name="VFFortranCompilerTool" SuppressStartupBanner="true" DebugInformationFormat="debugEnabled" Optimization="optimizeDisabled" WarnInterfaces="true" Traceback="true" BoundsCheck="true" StackFrameCheck="true" RuntimeLibrary="rtMultiThreadedDebug"/>
+			<Tool Name="VFLinkerTool" LinkDLL="true" SubSystem="subSystemConsole" GenerateDebugInformation="true"/>
+			<Tool Name="VFResourceCompilerTool"/>
+			<Tool Name="VFMidlTool" SuppressStartupBanner="true" TargetEnvironment="midlTargetAMD64"/>
+			<Tool Name="VFCustomBuildTool"/>
+			<Tool Name="VFPreLinkEventTool"/>
+			<Tool Name="VFPreBuildEventTool"/>
+			<Tool Name="VFPostBuildEventTool"/>
+		</Configuration>
+		<Configuration Name="Release|x64" UseCompiler="ifxCompiler" ConfigurationType="typeDynamicLibrary">
+			<Tool Name="VFFortranCompilerTool" SuppressStartupBanner="true" RuntimeLibrary="rtMultiThreaded"/>
+			<Tool Name="VFLinkerTool" LinkDLL="true" SubSystem="subSystemConsole" GenerateDebugInformation="false"/>
+			<Tool Name="VFResourceCompilerTool"/>
+			<Tool Name="VFMidlTool" SuppressStartupBanner="true" TargetEnvironment="midlTargetAMD64"/>
+			<Tool Name="VFCustomBuildTool"/>
+			<Tool Name="VFPreLinkEventTool"/>
+			<Tool Name="VFPreBuildEventTool"/>
+			<Tool Name="VFPostBuildEventTool"/>
+		</Configuration>
+	</Configurations>
+	<Files>
+		<Filter Name="Header Files" Filter="fi;fd"/>
+		<Filter Name="Resource Files" Filter="rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe"/>
+		<Filter Name="Source Files" Filter="f90;for;f;fpp;ftn;def;odl;idl">
+			<File RelativePath="..\iapws_common.f90"/>
+			<File RelativePath="..\iapws_r283.f90"/>
+			<File RelativePath="..\iapws_r797.f90"/>
+			<File RelativePath="..\iapws_g704.f90"/>
+			<File RelativePath="..\iapws_r1124.f90"/>
+			<File RelativePath="..\iapws_visc.f90"/>
+			<File RelativePath="..\iapws_thcond.f90"/>
+			<File RelativePath="..\iapws_api.f90"/>
+			<File RelativePath="..\steam_saturation_mix.f90"/>
+			<File RelativePath="..\iapws_capi.f90"/>
+		</Filter>
+	</Files>
+	<Globals/>
+</VisualStudioProject>
